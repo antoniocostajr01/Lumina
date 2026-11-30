@@ -1,103 +1,5 @@
-const BASE_URL = "https://167-99-4-8.nip.io";
-
-const DEV_EMAIL = "REDACTED";
-const DEV_PASSWORD = "REDACTED";
-
-// ─── Auth / token management ──────────────────────────────────────────────────
-
-type Session = {
-  accessToken: string;
-  refreshToken: string;
-  expiresAt: number; // ms timestamp — we refresh 60s before actual expiry
-};
-
-let session: Session | null = null;
-
-async function doLogin(): Promise<Session> {
-  const res = await fetch(`${BASE_URL}/api/auth/token`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ email: DEV_EMAIL, password: DEV_PASSWORD }),
-  });
-  if (!res.ok) throw new Error(`Login failed: HTTP ${res.status}`);
-  const data = (await res.json()) as { accessToken: string; refreshToken: string; expiresIn: number };
-  return {
-    accessToken: data.accessToken,
-    refreshToken: data.refreshToken,
-    expiresAt: Date.now() + (data.expiresIn - 60) * 1000,
-  };
-}
-
-async function doRefresh(refreshToken: string): Promise<Session> {
-  const res = await fetch(`${BASE_URL}/api/auth/refresh`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ refreshToken }),
-  });
-  if (!res.ok) throw new Error(`Refresh failed: HTTP ${res.status}`);
-  const data = (await res.json()) as { accessToken: string; refreshToken: string; expiresIn: number };
-  return {
-    accessToken: data.accessToken,
-    refreshToken: data.refreshToken,
-    expiresAt: Date.now() + (data.expiresIn - 60) * 1000,
-  };
-}
-
-export async function getAccessToken(): Promise<string> {
-  if (session && Date.now() < session.expiresAt) return session.accessToken;
-
-  if (session?.refreshToken) {
-    try {
-      session = await doRefresh(session.refreshToken);
-      return session.accessToken;
-    } catch {
-      // refresh failed — fall through to full re-login
-    }
-  }
-
-  session = await doLogin();
-  return session.accessToken;
-}
-
-// ─── HTTP helpers ─────────────────────────────────────────────────────────────
-
-async function apiFetch<T>(
-  path: string,
-  init: RequestInit = {},
-  retry = true
-): Promise<T> {
-  const token = await getAccessToken();
-
-  const res = await fetch(`${BASE_URL}${path}`, {
-    ...init,
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${token}`,
-      ...(init.headers as Record<string, string>),
-    },
-  });
-
-  if (res.status === 401 && retry) {
-    session = null;
-    return apiFetch<T>(path, init, false);
-  }
-
-  if (!res.ok) throw new Error(`HTTP ${res.status} — ${path}`);
-  if (res.status === 204) return undefined as T;
-  return res.json() as Promise<T>;
-}
-
-function apiGet<T>(path: string) { return apiFetch<T>(path); }
-function apiPost<T>(path: string, body: unknown) { return apiFetch<T>(path, { method: "POST", body: JSON.stringify(body) }); }
-function apiDelete(path: string) { return apiFetch<void>(path, { method: "DELETE" }); }
-
-function unwrapList<T>(raw: unknown): T[] {
-  if (Array.isArray(raw)) return raw as T[];
-  const e = raw as { data?: T[]; items?: T[] };
-  if (Array.isArray(e.items)) return e.items;
-  if (Array.isArray(e.data)) return e.data;
-  return [];
-}
+// Local in-memory data source. The app does not talk to any backend:
+// every function below resolves with mock data so the screens work offline.
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -107,47 +9,79 @@ export type ApiLocation = { id: string; latitude: number; longitude: number; acc
 export type ApiSafeArea = { id: string; name: string; childId: string; polygon: { latitude: number; longitude: number }[]; createdAt: string; updatedAt: string };
 export type ApiGeofenceEvent = { id: string; childId: string; safeAreaId: string; triggerPingId: string; kind: "ENTER" | "EXIT"; occurredAt: string };
 
+// ─── Mock data ────────────────────────────────────────────────────────────────
+
+export const MOCK_CHILD_ID = "ba14b217-5b6c-47af-a1d3-fafd60afbbf5";
+
+const children: ApiChild[] = [{ id: MOCK_CHILD_ID, name: "Lívia" }];
+
+const devices: ApiDevice[] = [
+  {
+    id: "device-1",
+    serial: "LUM-0001",
+    label: "Pulseira da Lívia",
+    childId: MOCK_CHILD_ID,
+    batteryPercent: 82,
+    lastSeenAt: new Date().toISOString(),
+  },
+];
+
+const latestLocations: Record<string, Omit<ApiLocation, "recordedAt" | "receivedAt">> = {
+  [MOCK_CHILD_ID]: {
+    id: "loc-1",
+    latitude: -30.108545759534405,
+    longitude: -51.229910030463095,
+    accuracyMeters: 10,
+    batteryPercent: 82,
+  },
+};
+
+let safeAreas: ApiSafeArea[] = [];
+
+function newId(prefix: string) {
+  return `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+}
+
 // ─── Children ─────────────────────────────────────────────────────────────────
 
 export async function fetchChildren(): Promise<ApiChild[]> {
-  return unwrapList(await apiGet<unknown>("/api/children"));
+  return [...children];
 }
 
 // ─── Devices ──────────────────────────────────────────────────────────────────
 
 export async function fetchDevices(): Promise<ApiDevice[]> {
-  try { return unwrapList(await apiGet<unknown>("/api/devices?page=1&pageSize=100")); }
-  catch { return []; }
+  return [...devices];
 }
 
 // ─── Locations ────────────────────────────────────────────────────────────────
 
 export async function fetchLatestLocation(childId: string): Promise<ApiLocation | null> {
-  try { return await apiGet<ApiLocation>(`/api/children/${childId}/locations/latest`); }
-  catch { return null; }
+  const loc = latestLocations[childId];
+  if (!loc) return null;
+  const now = new Date().toISOString();
+  return { ...loc, recordedAt: now, receivedAt: now };
 }
 
 // ─── Safe areas ───────────────────────────────────────────────────────────────
 
 export async function fetchSafeAreas(childId: string): Promise<ApiSafeArea[]> {
-  try { return unwrapList(await apiGet<unknown>(`/api/safe-areas?childId=${childId}&pageSize=100`)); }
-  catch { return []; }
+  return safeAreas.filter((a) => a.childId === childId);
 }
 
 export async function createSafeArea(body: { name: string; childId: string; polygon: { latitude: number; longitude: number }[] }): Promise<ApiSafeArea> {
-  return apiPost<ApiSafeArea>("/api/safe-areas", body);
+  const now = new Date().toISOString();
+  const area: ApiSafeArea = { id: newId("area"), ...body, createdAt: now, updatedAt: now };
+  safeAreas = [...safeAreas, area];
+  return area;
 }
 
 export async function removeSafeArea(id: string): Promise<void> {
-  await apiDelete(`/api/safe-areas/${id}`);
+  safeAreas = safeAreas.filter((a) => a.id !== id);
 }
 
 // ─── Geofence events ──────────────────────────────────────────────────────────
 
-export async function fetchGeofenceEvents(childId: string, limit = 10): Promise<ApiGeofenceEvent[]> {
-  try {
-    const raw = await apiGet<unknown>(`/api/children/${childId}/geofence-events?limit=${limit}`);
-    if (Array.isArray(raw)) return raw as ApiGeofenceEvent[];
-    return unwrapList<ApiGeofenceEvent>(raw);
-  } catch { return []; }
+export async function fetchGeofenceEvents(_childId: string, _limit = 10): Promise<ApiGeofenceEvent[]> {
+  return [];
 }

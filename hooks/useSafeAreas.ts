@@ -3,10 +3,11 @@ import {
   createSafeArea,
   fetchSafeAreas,
   removeSafeArea,
+  MOCK_CHILD_ID,
 } from "@/utils/api";
 import { useEffect, useState } from "react";
 
-const LIVIA_ID = "ba14b217-5b6c-47af-a1d3-fafd60afbbf5";
+const LIVIA_ID = MOCK_CHILD_ID;
 
 export type SavedSafeArea = {
   id: string;

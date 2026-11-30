@@ -10,8 +10,7 @@
     "newArchEnabled": true,
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.isaguerra.lumina-app",
-      "appleTeamId": "Z2WL6XMU2H"
+      "bundleIdentifier": "com.lumina.app"
     },
     "android": {
       "adaptiveIcon": {
@@ -22,7 +21,7 @@
       },
       "edgeToEdgeEnabled": true,
       "predictiveBackGestureEnabled": false,
-      "package": "com.isaguerra.luminaapp"
+      "package": "com.lumina.app"
     },
     "web": {
       "output": "static",
